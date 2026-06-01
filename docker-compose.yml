@@ -1,0 +1,71 @@
+# Local dev topology. Mirrors the single Fargate task: the backend+claude
+# container talks to the litellm container over the compose network (which on
+# AWS collapses to http://localhost:4000 inside one task). The frontend runs
+# separately via `npm run dev` (Vite), proxying /api + the WS path to :8000.
+services:
+  litellm:
+    build:
+      context: ./litellm-proxy
+      args:
+        LITELLM_VERSION: ${LITELLM_VERSION:-main-stable}   # never 1.82.7/1.82.8
+    environment:
+      ENTERPRISE_CLAUDE_API_KEY: ${ENTERPRISE_CLAUDE_API_KEY}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      # LITELLM_ANTHROPIC_DISABLE_URL_SUFFIX: "true"   # only if upstream api_base already has /v1/messages
+    expose:
+      - "4000"
+    # ports: ["4000:4000"]   # uncomment to curl the proxy from the host directly
+
+  backend:
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-registry.access.redhat.com/ubi9/ubi:latest}
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-latest}
+    init: true                       # PID-1 reaping of claude's git/build grandchildren
+    depends_on:
+      - litellm
+    environment:
+      # ---- Claude Code -> LiteLLM (backend re-applies these per session) ----
+      ANTHROPIC_BASE_URL: http://litellm:4000          # in Fargate -> http://localhost:4000
+      ANTHROPIC_AUTH_TOKEN: ${LITELLM_MASTER_KEY}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-main}
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: ${ANTHROPIC_DEFAULT_HAIKU_MODEL:-claude-haiku}
+      # ---- MCP launch contract + credentials (forwarded by prefix) ----
+      MCP_JIRA_COMMAND: ${MCP_JIRA_COMMAND:-python}
+      MCP_JIRA_ARGS: ${MCP_JIRA_ARGS:--m jira_mcp}
+      MCP_BITBUCKET_COMMAND: ${MCP_BITBUCKET_COMMAND:-python}
+      MCP_BITBUCKET_ARGS: ${MCP_BITBUCKET_ARGS:--m bitbucket_mcp}
+      MCP_JIRA_ENV_PREFIX: ${MCP_JIRA_ENV_PREFIX:-JIRA_}
+      MCP_BITBUCKET_ENV_PREFIX: ${MCP_BITBUCKET_ENV_PREFIX:-BITBUCKET_}
+      MCP_JIRA_TOOL_SEARCH: ${MCP_JIRA_TOOL_SEARCH:-search_issues}
+      MCP_JIRA_TOOL_GET_ISSUE: ${MCP_JIRA_TOOL_GET_ISSUE:-get_issue}
+      MCP_BITBUCKET_TOOL_LIST_REPOS: ${MCP_BITBUCKET_TOOL_LIST_REPOS:-list_repositories}
+      MCP_BITBUCKET_TOOL_LIST_BRANCHES: ${MCP_BITBUCKET_TOOL_LIST_BRANCHES:-list_branches}
+      JIRA_BASE_URL: ${JIRA_BASE_URL}
+      JIRA_EMAIL: ${JIRA_EMAIL}
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY}
+      BITBUCKET_BASE_URL: ${BITBUCKET_BASE_URL}
+      BITBUCKET_WORKSPACE: ${BITBUCKET_WORKSPACE}
+      BITBUCKET_TOKEN: ${BITBUCKET_TOKEN}
+      BITBUCKET_DEPLOYMENT: ${BITBUCKET_DEPLOYMENT:-cloud}
+      # ---- git (backend-owned clone/push) ----
+      GIT_HTTP_USERNAME: ${GIT_HTTP_USERNAME:-x-token-auth}
+      GIT_HTTP_TOKEN: ${GIT_HTTP_TOKEN:-${BITBUCKET_TOKEN}}
+      GIT_AUTHOR_NAME: ${GIT_AUTHOR_NAME:-Perseverance Bot}
+      GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-perseverance-bot@example.com}
+      # ---- app limits ----
+      MAX_SESSIONS: ${MAX_SESSIONS:-5}
+      SESSION_IDLE_TIMEOUT_S: ${SESSION_IDLE_TIMEOUT_S:-3600}
+      SESSION_MAX_RUNTIME_S: ${SESSION_MAX_RUNTIME_S:-14400}
+      RING_BUFFER_BYTES: ${RING_BUFFER_BYTES:-524288}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:5173}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    tmpfs:
+      # Docker mounts tmpfs root:root 0755 by default, locking out the non-root
+      # claude user. mode=1777 (sticky, /tmp-like) lets it create /workspace/<sid>.
+      # (Fargate uses ephemeral task storage, not tmpfs — no change needed there.)
+      - /workspace:size=8g,mode=1777

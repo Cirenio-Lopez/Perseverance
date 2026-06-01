@@ -1,0 +1,60 @@
+{
+  "_comment": "Example ECS/Fargate task definition (MVP: backend+claude container + litellm sidecar in ONE task). Replace <...> and the secret ARNs. Register with: aws ecs register-task-definition --cli-input-json file://fargate-task-def.example.json",
+  "family": "perseverance",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "2048",
+  "memory": "8192",
+  "ephemeralStorage": { "sizeInGiB": 40 },
+  "executionRoleArn": "<ecsTaskExecutionRole-arn>",
+  "taskRoleArn": "<least-privilege-task-role-arn>",
+  "containerDefinitions": [
+    {
+      "name": "litellm",
+      "image": "<registry>/perseverance-litellm:<tag>",
+      "essential": true,
+      "portMappings": [{ "containerPort": 4000 }],
+      "secrets": [
+        { "name": "LITELLM_MASTER_KEY", "valueFrom": "<secretsmanager-arn>:LITELLM_MASTER_KEY::" },
+        { "name": "ENTERPRISE_CLAUDE_API_KEY", "valueFrom": "<secretsmanager-arn>:ENTERPRISE_CLAUDE_API_KEY::" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": { "awslogs-group": "/perseverance", "awslogs-region": "<region>", "awslogs-stream-prefix": "litellm" }
+      }
+    },
+    {
+      "name": "backend",
+      "image": "<registry>/perseverance-backend:<tag>",
+      "essential": true,
+      "dependsOn": [{ "containerName": "litellm", "condition": "START" }],
+      "linuxParameters": { "initProcessEnabled": true },
+      "portMappings": [{ "containerPort": 8000 }],
+      "environment": [
+        { "name": "ANTHROPIC_BASE_URL", "value": "http://localhost:4000" },
+        { "name": "ANTHROPIC_MODEL", "value": "claude-main" },
+        { "name": "ANTHROPIC_DEFAULT_HAIKU_MODEL", "value": "claude-haiku" },
+        { "name": "MCP_JIRA_COMMAND", "value": "python" },
+        { "name": "MCP_JIRA_ARGS", "value": "-m jira_mcp" },
+        { "name": "MCP_BITBUCKET_COMMAND", "value": "python" },
+        { "name": "MCP_BITBUCKET_ARGS", "value": "-m bitbucket_mcp" },
+        { "name": "MAX_SESSIONS", "value": "5" },
+        { "name": "CORS_ALLOW_ORIGINS", "value": "https://<your-frontend-origin>" }
+      ],
+      "secrets": [
+        { "name": "ANTHROPIC_AUTH_TOKEN", "valueFrom": "<secretsmanager-arn>:LITELLM_MASTER_KEY::" },
+        { "name": "JIRA_BASE_URL", "valueFrom": "<secretsmanager-arn>:JIRA_BASE_URL::" },
+        { "name": "JIRA_EMAIL", "valueFrom": "<secretsmanager-arn>:JIRA_EMAIL::" },
+        { "name": "JIRA_API_TOKEN", "valueFrom": "<secretsmanager-arn>:JIRA_API_TOKEN::" },
+        { "name": "JIRA_PROJECT_KEY", "valueFrom": "<secretsmanager-arn>:JIRA_PROJECT_KEY::" },
+        { "name": "BITBUCKET_WORKSPACE", "valueFrom": "<secretsmanager-arn>:BITBUCKET_WORKSPACE::" },
+        { "name": "BITBUCKET_TOKEN", "valueFrom": "<secretsmanager-arn>:BITBUCKET_TOKEN::" },
+        { "name": "GIT_HTTP_TOKEN", "valueFrom": "<secretsmanager-arn>:BITBUCKET_TOKEN::" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": { "awslogs-group": "/perseverance", "awslogs-region": "<region>", "awslogs-stream-prefix": "backend" }
+      }
+    }
+  ]
+}

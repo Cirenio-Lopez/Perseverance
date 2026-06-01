@@ -1,0 +1,37 @@
+# =============================================================================
+# LiteLLM proxy config — fronts the enterprise/proprietary Claude endpoint and
+# exposes the UNIFIED Anthropic Messages API (POST /v1/messages) that Claude Code
+# talks to. Claude Code points ANTHROPIC_BASE_URL at the proxy ROOT (no /v1).
+#
+# Two model tiers are REQUIRED: Claude Code uses a main model AND a background
+# "haiku" tier (titles/summaries/token-counting). Both model_name values MUST
+# match ANTHROPIC_MODEL / ANTHROPIC_DEFAULT_HAIKU_MODEL exactly, or background
+# calls 404. If only one upstream model exists, point both entries at it.
+#
+# Secrets are referenced via os.environ — never hard-code them here.
+# =============================================================================
+
+model_list:
+  - model_name: claude-main
+    litellm_params:
+      model: anthropic/<enterprise-main-model-id>      # <-- FILL IN
+      api_key: os.environ/ENTERPRISE_CLAUDE_API_KEY
+      api_base: https://<enterprise-claude-endpoint>   # <-- FILL IN (the UPSTREAM, not the proxy)
+
+  - model_name: claude-haiku
+    litellm_params:
+      model: anthropic/<enterprise-haiku-model-id>     # <-- FILL IN (or reuse the main id)
+      api_key: os.environ/ENTERPRISE_CLAUDE_API_KEY
+      api_base: https://<enterprise-claude-endpoint>   # <-- FILL IN
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Optional: per-virtual-key spend caps go here (max_budget / budget_duration).
+
+litellm_settings:
+  drop_params: true        # tolerate Anthropic params the upstream may not accept
+  # set_verbose: true      # uncomment for debugging request/response shapes
+
+# NOTE: if your enterprise api_base ALREADY includes the full /v1/messages path,
+# set env LITELLM_ANTHROPIC_DISABLE_URL_SUFFIX=true so LiteLLM does not append it
+# again (otherwise requests 404 on /v1/messages/v1/messages).

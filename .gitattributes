@@ -1,0 +1,17 @@
+# Keep shell scripts and other container-side files LF so they work inside the Linux image,
+# regardless of the host (this repo is developed on Windows but runs in a Linux container).
+*.sh        text eol=lf
+*.bash      text eol=lf
+*.py        text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.json      text eol=lf
+*.txt       text eol=lf
+Dockerfile  text eol=lf
+*.ts        text eol=lf
+*.tsx       text eol=lf
+
+# Treat lockfiles/binaries as-is
+*.png binary
+*.jpg binary
+*.ico binary
